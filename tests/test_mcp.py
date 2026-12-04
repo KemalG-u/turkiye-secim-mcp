@@ -41,8 +41,10 @@ async def test_tools_are_listed(mcp):
 async def test_list_elections(mcp):
     out = await call(mcp, "list_elections")
     ids = [e["id"] for e in out["elections"]]
-    assert ids == ["2011-06-12-mv", "2014-08-10-cb", "2015-06-07-mv", "2015-11-01-mv", "2018-06-24-mv",
-                   "2018-06-24-cb", "2023-05-14-mv", "2023-05-14-cb", "2023-05-28-cb"]
+    assert ids == ["2010-09-12-hy", "2011-06-12-mv", "2014-08-10-cb", "2015-06-07-mv", "2015-11-01-mv",
+                   "2017-04-16-hy", "2018-06-24-mv", "2018-06-24-cb", "2019-03-31-byk", "2019-03-31-bld",
+                   "2019-06-23-byk", "2023-05-14-mv", "2023-05-14-cb", "2023-05-28-cb", "2024-03-31-byk",
+                   "2024-03-31-bld"]
     only = await call(mcp, "list_elections", kind="cumhurbaskani")
     assert [e["round"] for e in only["elections"]] == [1, 1, 1, 2]
     since = await call(mcp, "list_elections", year_from=2018, kind="milletvekili")

@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 
 from . import ysk
-from .catalog import ELECTIONS, Election, get_election
+from .catalog import ELECTION_CAVEATS, ELECTIONS, KIND_HOY, KIND_MV, Election, get_election
 from .textutil import fold, title_tr
 
 PORTAL_URL = "https://acikveri.ysk.gov.tr/"
@@ -65,6 +65,11 @@ def sum_rows(rows: list[dict]) -> dict:
     return out
 
 
+def _did(row: dict) -> int:
+    """Birim kimliği: belde satırında belde_ID, değilse ilce_ID (yerelde bir ilçenin birden çok satırı olur)."""
+    return row.get("belde_ID") or row["ilce_ID"]
+
+
 def _base_il_name(name: str) -> str:
     """'İSTANBUL-1' -> 'İSTANBUL' (çok çevreli iller)."""
     return re.sub(r"-\d+$", "", name or "").strip()
@@ -104,7 +109,7 @@ class SecimService:
         for r in rows:
             il = by_id.setdefault(r["il_ID"], {"il_id": r["il_ID"], "name": _base_il_name(r["il_ADI"]),
                                                "cevre_ids": []})
-            il["cevre_ids"].append(r["secim_CEVRESI_ID"])
+            il["cevre_ids"].append(r.get("secim_CEVRESI_ID", 0))  # belediye başkanlığında çevre yok (0)
         return sorted(by_id.values(), key=lambda x: x["il_id"])
 
     def resolve_province(self, e: Election, text: str) -> dict:
@@ -143,10 +148,12 @@ class SecimService:
         İstanbul-1, sonra diğerleri) başlıklar birleştirilir. Cumhurbaşkanı adayları bagimsizN slotlarındadır;
         MV'de bağımsız slotları çevreye özel olduğundan kullanılmaz."""
         rows, _ = self._il_list(e)
+        if e.local:  # yerelde başlıklar il başına gelir; küçük partiler birkaç ilde yarışır
+            max_extra = max(max_extra, 29)
         order: list[tuple[int, int]] = list(prefer or [])
-        order += [(r["il_ID"], r["secim_CEVRESI_ID"]) for r in rows if r["il_ID"] == 34][:1]
-        order += [(r["il_ID"], r["secim_CEVRESI_ID"]) for r in rows]
-        if e.kind == "cumhurbaskani":  # adaylar her çevrede aynı: tek, sabit başlık isteği
+        order += [(r["il_ID"], r.get("secim_CEVRESI_ID", 0)) for r in rows if r["il_ID"] == 34][:1]
+        order += [(r["il_ID"], r.get("secim_CEVRESI_ID", 0)) for r in rows]
+        if e.candidate_style:  # adaylar/seçenekler her çevrede aynı: tek, sabit başlık isteği
             order = order[-len(rows):][:1]
         seen: set[tuple[int, int]] = set()
         names: dict[str, str] = {}
@@ -161,9 +168,11 @@ class SecimService:
             used.append(ep)
             for col, ad in got.items():
                 names.setdefault(col, ad)
-            if e.kind == "cumhurbaskani":
-                break  # adaylar her çevrede aynı
-            need = {k for k, v in agg.items() if v and SLOT_RE.match(k) and not k.startswith("bagimsiz")}
+            if e.candidate_style:
+                break  # adaylar/seçenekler her çevrede aynı
+            # yerelde çok küçük slotlar için bütün illeri gezme: geçerli oyun on binde birinin altı beklenmez
+            floor = _num(agg, "gecerli_OY_TOPLAMI") * 0.0001 if e.local else 0
+            need = {k for k, v in agg.items() if SLOT_RE.match(k) and not k.startswith("bagimsiz") and v and v > floor}
             if need <= names.keys():
                 break
         return names, used
@@ -174,7 +183,7 @@ class SecimService:
         rows = self.client.get(ep)
         domestic = next((r for r in rows if "İÇİ" in (r.get("il_ADI") or "")), None)
         abroad = next((r for r in rows if "DIŞI" in (r.get("il_ADI") or "")), None)
-        if not domestic or not abroad:
+        if not domestic or (not abroad and not e.local):  # yerelde yurt dışı sandığı yoktur
             raise ysk.YskError("YSK Türkiye toplam satırları beklenen biçimde değil")
         return domestic, abroad, [ep]
 
@@ -183,6 +192,11 @@ class SecimService:
 
         Dönüş: (agg, extra, endpoints). ``extra`` get_results'a eklenen ayrıntıdır."""
         dom, abr, eps = self._turkiye_rows(e)
+        if abr is None:  # yerel seçim: yalnız yurt içi sandıklar
+            agg = sum_rows([dom])
+            agg["secmen_SAYISI"] = _num(dom, "secmen_SAYISI")
+            agg["oy_KULLANAN_SECMEN_SAYISI"] = _num(dom, "oy_KULLANAN_SECMEN_SAYISI")
+            return agg, {}, eps
         agg = sum_rows([dom, abr])
         agg["secmen_SAYISI"] = _num(dom, "secmen_SAYISI")
         agg["oy_KULLANAN_SECMEN_SAYISI"] = _num(dom, "oy_KULLANAN_SECMEN_SAYISI")
@@ -208,7 +222,7 @@ class SecimService:
     # ------------------------------------------------------------------ birimler (karşılaştırma/sıralama)
     def turkiye_unit(self, e: Election) -> dict:
         agg, _extra, eps = self._turkiye_agg(e)
-        return {"key": "turkiye", "name": "Türkiye (yurt içi + yurt dışı)", "province": None,
+        return {"key": "turkiye", "name": e.turkiye_name, "province": None,
                 "province_id": None, "district_id": None, "name_raw": "Türkiye", "agg": agg, "endpoints": eps}
 
     def il_units(self, e: Election) -> list[dict]:
@@ -228,7 +242,7 @@ class SecimService:
         def build(p: dict, rows: list[dict], eps: list[str]) -> list[dict]:
             return [{"key": (p["il_id"], fold(r["ilce_ADI"])), "name": title_tr(r["ilce_ADI"]),
                      "name_raw": r["ilce_ADI"], "province": title_tr(p["name"]), "province_id": p["il_id"],
-                     "district_id": r["ilce_ID"], "agg": r, "endpoints": eps} for r in rows]
+                     "district_id": _did(r), "agg": r, "endpoints": eps} for r in rows]
 
         if prov is not None:
             rows, eps = self._ilce_rows(e, prov)
@@ -332,22 +346,30 @@ class SecimService:
     # ------------------------------------------------------------------ yer dizini
     def _place_source(self) -> Election | None:
         """İlçe adı dizini için hazır bir seçim: önce 2023 MV, sonra yeniden eskiye."""
-        order = [get_election(PLACE_ELECTION)] + [x for x in reversed(ELECTIONS) if x.id != PLACE_ELECTION]
+        order = [get_election(PLACE_ELECTION)] + [x for x in reversed(ELECTIONS)
+                                                  if x.id != PLACE_ELECTION and not x.local]
         for e in order:
             if self.ilce_ready(e, fetch=False):
                 return e
         return None
 
-    def place_index(self) -> list[dict]:
-        """Hazır bir seçimin ilçe satırlarından yer dizini (ağ yok); hazır seçim yoksa DataNotReadyError."""
-        e = self._place_source()
+    def place_index(self, election: Election | None = None) -> list[dict]:
+        """Hazır bir seçimin ilçe satırlarından yer dizini (ağ yok); hazır seçim yoksa DataNotReadyError.
+        ``election`` verilirse o seçimin birimleri (yerelde belediye satırları) kullanılır."""
+        if election is not None:
+            self.ensure_ilce(election)
+            e = election
+        else:
+            e = self._place_source()
         if e is None:
             raise DataNotReadyError(self.not_ready_message(get_election(PLACE_ELECTION)))
         return [{"il_id": u["province_id"], "province": u["province"], "ilce_id": u["district_id"],
                  "name": u["name_raw"]} for u in self.ilce_units(e)]
 
-    def search_place(self, query: str, level: str | None = None, limit: int = 5) -> dict:
-        e = get_election(PLACE_ELECTION)
+    def search_place(self, query: str, level: str | None = None, limit: int = 5,
+                     election: str | None = None) -> dict:
+        own = get_election(election) if election else None
+        e = own or get_election(PLACE_ELECTION)
         key = fold(query)
         if not key:
             raise PlaceError("Boş sorgu")
@@ -373,12 +395,12 @@ class SecimService:
                                        "province": title_tr(p["name"]), "level": "il",
                                        "province_id": p["il_id"], "district_id": None}))
         il_hits = [s for s in scored if s[1]["level"] == "il"]
-        index_ready = self._place_source() is not None
+        index_ready = self.ilce_ready(own, fetch=False) if own else self._place_source() is not None
         want_ilce = level == "ilce" or (level is None and (not il_hits or index_ready))
         complete = True
         if want_ilce:
             try:
-                entries = self.place_index()
+                entries = self.place_index(own)
             except DataNotReadyError:
                 if level == "ilce" or not il_hits:
                     raise
@@ -396,7 +418,7 @@ class SecimService:
             notes.append("İl eşleşmesi bulundu; ilçe de aramak için level='ilce' verin.")
         scored.sort(key=lambda t: (t[0], t[1]["name"]))
         places = [p for _, p in scored[:max(1, limit)]]
-        return {"places": places, "index_complete": complete, "notes": notes,
+        return {"places": places, "index_election": e.id, "index_complete": complete, "notes": notes,
                 "sources": self._sources([ysk.il_list_ep(e.secim_id, e.secim_turu, 1)])}
 
     def resolve_district(self, e: Election, province: dict, text: str) -> tuple[dict, list[dict], list[str]]:
@@ -404,8 +426,12 @@ class SecimService:
         key = fold(text)
         if key.startswith("ilce:"):
             key = key.split(":")[-1]
-        exact = [r for r in rows if fold(r["ilce_ADI"]) == key or str(r["ilce_ID"]) == key]
+        exact = [r for r in rows if fold(r["ilce_ADI"]) == key or str(_did(r)) == key]
         hits = exact or [r for r in rows if key and key in fold(r["ilce_ADI"])]
+        if len(hits) > 1:  # yerel: "ADIYAMAN" hem merkez belediyesine hem "ADIYAMAN MERKEZ - X" beldelerine uyar
+            centres = [r for r in hits if not r.get("belde_ID")]
+            if len(centres) == 1:
+                hits = centres
         if len(hits) == 1:
             return hits[0], rows, eps
         if not hits:
@@ -416,7 +442,7 @@ class SecimService:
 
     def find_province_of_district(self, e: Election, text: str) -> dict:
         """İl verilmeden ilçe adından ili bul (yalnız tek eşleşme kabul edilir)."""
-        places = self.search_place(text, level="ilce", limit=10)["places"]
+        places = self.search_place(text, level="ilce", limit=10, election=e.id if e.local else None)["places"]
         found = [p for p in places if fold(p["name"]) == fold(text)] or places
         provs = {p["province_id"] for p in found}
         if len(provs) == 1:
@@ -446,14 +472,14 @@ class SecimService:
             "invalid_votes": _num(agg, "gecersiz_OY_TOPLAMI"),
         }
         entries = []
-        if e.kind == "cumhurbaskani":
+        if e.candidate_style:
             for col, name in names.items():
                 m = SLOT_RE.match(col)
                 if m and m.group(1) == "bagimsiz":
                     entries.append({"name": name, "votes": _num(agg, col),
                                     "pct_of_valid": _pct(_num(agg, col), valid)})
             entries.sort(key=lambda x: -x["votes"])
-            res["candidates"] = entries
+            res["choices" if e.kind == KIND_HOY else "candidates"] = entries
         else:
             alliances = []
             for col in sorted(agg):
@@ -467,7 +493,8 @@ class SecimService:
             entries.sort(key=lambda x: -x["votes"])
             alliances.sort(key=lambda x: -x["votes"])
             res["parties"] = entries
-            res["alliance_marked_votes_raw"] = alliances
+            if e.kind == KIND_MV:
+                res["alliance_marked_votes_raw"] = alliances
             res["independents_total_votes"] = _num(agg, "bagimsiz_TOPLAM_OY")
         if extra:
             res.update(extra)
@@ -493,14 +520,13 @@ class SecimService:
             prov = None
         if prov is None:
             agg, extra, eps = self._turkiye_agg(e)
-            return self._build_result(e, agg, {"level": "turkiye", "name": "Türkiye (yurt içi + yurt dışı)"},
-                                      eps, extra)
+            return self._build_result(e, agg, {"level": "turkiye", "name": e.turkiye_name}, eps, extra)
         pname = title_tr(prov["name"])
         prefer = [(prov["il_id"], c) for c in prov["cevre_ids"]]
         if district:
             row, _rows, eps = self.resolve_district(e, prov, district)
             scope = {"level": "ilce", "name": title_tr(row["ilce_ADI"]), "province": pname,
-                     "province_id": prov["il_id"], "district_id": row["ilce_ID"]}
+                     "province_id": prov["il_id"], "district_id": _did(row)}
             return self._build_result(e, row, scope, eps, prefer=prefer)
         rows, eps = self._all_il_rows(e)
         mine = [r for r in rows if r["il_ID"] == prov["il_id"]]
@@ -530,7 +556,7 @@ class SecimService:
                 grouped.setdefault(r["il_ID"], []).append(r)
             table = [trow(title_tr(_base_il_name(rs[0]["il_ADI"])), title_tr(_base_il_name(rs[0]["il_ADI"])),
                           sum_rows(rs), {"province_id": il}) for il, rs in grouped.items()]
-            total = trow("Türkiye (yurt içi)", "", sum_rows(rows), {})
+            total = trow(e.turkiye_name if e.local else "Türkiye (yurt içi)", "", sum_rows(rows), {})
             scope = {"level": "turkiye_il_siralamasi"}
             if province:
                 prov = self.resolve_province(e, province)
@@ -542,7 +568,8 @@ class SecimService:
                 eps = sorted({ep for u in units for ep in u["endpoints"]})
                 table = [trow(u["name"], u["province"], u["agg"],
                               {"province_id": u["province_id"], "district_id": u["district_id"]}) for u in units]
-                total = trow("Türkiye (yurt içi, ilçe toplamı)", "", sum_rows([u["agg"] for u in units]), {})
+                total = trow(e.turkiye_name if e.local else "Türkiye (yurt içi, ilçe toplamı)", "",
+                             sum_rows([u["agg"] for u in units]), {})
                 scope = {"level": "turkiye_ilce_siralamasi"}
             else:
                 prov = self.resolve_province(e, province)
@@ -581,14 +608,14 @@ class SecimService:
 
     def _caveats(self, e: Election, scope: dict, turnout: bool = False) -> list[str]:
         c = [DATA_LABEL_TEXT, LICENSE_NOTE]
-        if e.kind == "milletvekili" and e.date >= "2018":
+        if e.kind == KIND_MV and e.date >= "2018":
             c.append("İttifak işaretli oylar (alliance_marked_votes_raw) ham halde ayrı tutulur ve partilere "
                      "dağıtılmaz; YSK'nın ilan ettiği parti toplamları bu oyların dağıtılmış halidir, bu yüzden "
                      "buradaki parti oyları ilan edilenden küçük olabilir (Hatay 2023: AK Parti ham 286.568, "
                      "ilan edilen 290.055).")
             c.append("Bağımsız adaylar tek kalemde (independents_total_votes); parti yüzdeleri geçerli oy "
                      "üzerinden hesaplanır.")
-        if e.kind == "milletvekili" and e.date < "2018":
+        if e.kind == KIND_MV and e.date < "2018":
             c.append("Bağımsız adaylar tek kalemde (independents_total_votes); parti yüzdeleri geçerli oy "
                      "üzerinden hesaplanır. Bu seçimde ittifak oyu yoktur.")
         if e.date.startswith("2018"):
@@ -596,17 +623,27 @@ class SecimService:
                      "Türkiye toplamı ise yurt dışı/gümrük kaleminde ilandan çok az küçüktür (Erdoğan: ilan "
                      "26.330.823, API 26.330.141). Milletvekili seçiminde geçerli oy API'de 50.136.265, ilanda "
                      "50.137.175 (910 oy fark). Fark nedeni doğrulanamadı.")
-        if scope.get("level") in ("turkiye", "turkiye_il_siralamasi", "turkiye_ilce_siralamasi"):
+        if e.kind == KIND_HOY:
+            c.append("Halkoylamasında seçenekler EVET ve HAYIR'dır ('choices'); yüzdeler geçerli oy üzerindendir.")
+        if e.local:
+            c.append("Yerel seçim sonuçları parti sütunlarıdır; ittifak sütunu yoktur. Ortak aday varsa oyu adayı "
+                     "çıkaran partinin sütununda görünür; kimin kimi desteklediği bu araçta yoktur. Bağımsız "
+                     "adaylar tek kalemde (independents_total_votes). Kayıtlı seçmen sayısı API'de resmî ilandan "
+                     "biraz farklı olabilir (2024 büyükşehir: API 47.899.347, ilan 47.867.134).")
+            if scope.get("level") in ("turkiye", "turkiye_il_siralamasi", "turkiye_ilce_siralamasi"):
+                c.append(f"Bu seçimde 'turkiye' düzeyi: {e.turkiye_name}. Yurt dışı sandığı yoktur.")
+        elif scope.get("level") in ("turkiye", "turkiye_il_siralamasi", "turkiye_ilce_siralamasi"):
             c.append("Türkiye düzeyinde kayıtlı seçmen ve katılım yalnız yurt içi sandıklar içindir "
                      "(API yurt dışı seçmen sayısını bu satırda vermiyor); oylar yurt içi + yurt dışı toplamıdır.")
-        if e.kind == "milletvekili" and scope.get("level") in ("il", "ilce") and scope.get("province") in (
+        c.extend(ELECTION_CAVEATS.get(e.id, []))
+        if e.kind == KIND_MV and scope.get("level") in ("il", "ilce") and scope.get("province") in (
                 "İstanbul", "Ankara", "İzmir", "Bursa"):
             c.append("Bu il birden çok seçim çevresine bölünür; il sonuçları çevre satırlarının toplamıdır.")
         return c
 
     def _summary(self, r: dict) -> str:
         sc = r["scope"]
-        top = (r.get("candidates") or r.get("parties") or [])[:3]
+        top = (r.get("candidates") or r.get("choices") or r.get("parties") or [])[:3]
         lead = "; ".join(f"{t['name']} {_n(t['votes'])} oy (%{t['pct_of_valid']})" for t in top)
         turn = f"katılım %{r['turnout_pct']}" if r["turnout_pct"] is not None else "katılım hesaplanamadı"
         return (f"{r['election']['name']} - {sc['name']} (HAM YSK API verisi): geçerli oy "

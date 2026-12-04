@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any
 
 from . import ysk
-from .catalog import ELECTIONS, OFFICIAL_REFERENCES, Election, get_election
+from .catalog import ELECTION_CAVEATS, ELECTIONS, KIND_MV, OFFICIAL_REFERENCES, Election, get_election
 from .lineage import canonical_key, public_lineage, successors
 from .service import (DATA_LABEL, DATA_LABEL_TEXT, LICENSE_NOTE, PORTAL_URL, PlaceError, SecimService,
                       UnsupportedError, _n, _num, _pct)
@@ -40,12 +40,12 @@ class Analysis:
         out: dict[str, dict] = {}
         for col, name in names.items():
             group = col.split("_")[0].rstrip("0123456789")
-            if e.kind == "cumhurbaskani":
+            if e.candidate_style:
                 if group == "bagimsiz":
                     out[canonical_key(name)] = {"col": col, "name": name}
             elif group == "parti" and _num(agg, col) > 0:
                 out[canonical_key(name)] = {"col": col, "name": name}
-        if e.kind == "milletvekili":
+        if not e.candidate_style:
             out[INDEPENDENTS_KEY] = {"col": "bagimsiz_TOPLAM_OY", "name": "BAĞIMSIZLAR (toplam)"}
         return out
 
@@ -138,12 +138,23 @@ class Analysis:
         c = [DATA_LABEL_TEXT, LICENSE_NOTE,
              "Yüzdeler parti oyunun geçerli oya oranıdır; 'delta_pp' yüzde PUANI farkıdır (B eksi A), "
              "'delta_votes' mutlak oy farkıdır. Yorum üretilmez."]
-        if any(e.kind == "milletvekili" and e.date >= "2018" for e in (ea, eb)):
+        if any(e.kind == KIND_MV and e.date >= "2018" for e in (ea, eb)):
             c.append("İttifak işaretli oylar (2018, 2023 milletvekili) partilere dağıtılmaz; parti oyları YSK'nın ilan "
                      "ettiği toplamdan küçük olabilir. Seçimler arası farkın bir kısmı bu dağıtım farkından gelebilir.")
-        if ea.kind != eb.kind:
-            c.append("İki seçim farklı türde (milletvekili ve cumhurbaşkanı): parti ve aday adları eşleşmez; "
-                     "anlamlı olan yalnız katılım farkıdır.")
+        if ea.candidate_style != eb.candidate_style:
+            c.append("İki seçim farklı türde (biri aday/seçenek, diğeri parti oyu esaslı; ör. milletvekili ve "
+                     "cumhurbaşkanı ya da halkoylaması): parti ve aday adları eşleşmez; anlamlı olan yalnız katılım "
+                     "farkıdır.")
+        elif ea.kind != eb.kind:
+            c.append("İki seçim farklı türde (ör. milletvekili ve yerel seçim): parti oyları adlarıyla eşleşir "
+                     "ama farklı yarışların oylarıdır; farkı seçim türü farkından ayırmak mümkün değildir.")
+        if any(e.local for e in (ea, eb)):
+            c.append("Yerel seçim: 'ilce' düzeyi belediyedir (ilçe merkezi ve belde belediyeleri ayrı satır); "
+                     "belde satırları 'İLÇE - BELDE' adıyla yalnız tek seçimde bulunabilir ve eşleşmeyenler "
+                     "'unmatched' altında sayılır. Parti sütunları kişi değildir; ortak adaylar adayı çıkaran "
+                     "partinin sütunundadır.")
+        for e in (ea, eb):
+            c.extend(ELECTION_CAVEATS.get(e.id, []))
         if scope_level in ("turkiye", "il_tablosu", "ilce_tablosu"):
             c.append("Türkiye düzeyinde kayıtlı seçmen ve katılım yalnız yurt içi sandıkları kapsar; oylar yurt içi + "
                      "yurt dışı toplamıdır.")
@@ -188,11 +199,21 @@ class Analysis:
             if all(p["il_id"] != prov["il_id"] for p in svc.provinces(eb)):
                 raise PlaceError(f"{prov['name']} ili {eb.id} seçiminin il listesinde yok.")
 
+        if not level and not district and not province:
+            for e in (ea, eb):
+                if e.partial:
+                    raise UnsupportedError(f"'{e.id}' seçimi yalnız bazı illerde yapıldı ({e.turkiye_name}); Türkiye "
+                                           "toplamı iki seçimde aynı kapsamda olmadığından karşılaştırılmaz. "
+                                           "province='İstanbul' verin.")
         # --- tek birim (Türkiye, il, ilçe)
         if (not level and not district and not province) or (province and not district and level in (None, "il")):
             if prov is None:
                 ua, ub = svc.turkiye_unit(ea), svc.turkiye_unit(eb)
-                scope = {"level": "turkiye", "name": "Türkiye"}
+                if ea.local or eb.local:
+                    nm = ea.turkiye_name if ea.turkiye_name == eb.turkiye_name else                         f"{ea.turkiye_name} / {eb.turkiye_name}"
+                    scope = {"level": "turkiye", "name": f"Toplam: {nm}"}
+                else:
+                    scope = {"level": "turkiye", "name": "Türkiye"}
                 lvl = "turkiye"
             else:
                 ua = next(u for u in svc.il_units(ea) if u["province_id"] == prov["il_id"])
@@ -337,8 +358,12 @@ class Analysis:
             res["unmatched"] = unmatched
         caveats = [DATA_LABEL_TEXT, LICENSE_NOTE,
                    "Yüzde = parti oyu / geçerli oy; 'delta_pp' yüzde puanı farkıdır (seçim eksi compare_to)."]
-        if e.kind == "milletvekili" and e.date >= "2018":
+        if e.kind == KIND_MV and e.date >= "2018":
             caveats.append("İttifak işaretli oylar partilere dağıtılmaz; parti oyu ilan edilenden küçük olabilir.")
+        if e.local:
+            caveats.append("Yerel seçim: sıralanan birimler belediyelerdir (ilçe merkezi ve belde belediyeleri); "
+                           "parti sütunları kişi değil partidir.")
+        caveats.extend(ELECTION_CAVEATS.get(e.id, []))
         if other is not None:
             caveats.append("İlçeler (il, ilçe adı) ile eşleştirilir; eşleşmeyenler sıralamaya girmez (bkz. 'unmatched').")
         if pkey and pkey not in pa:

@@ -158,18 +158,21 @@ async def test_get_sources(mcp):
     assert s["data_owner"].startswith("Yüksek Seçim Kurulu") and s["data_label"] == "ham"
     assert "lisans" in s["license_note"].lower() and "MIT" in s["license_detail"]
     assert "HAM" in s["raw_vs_official"] and "Resmî Gazete" in s["raw_vs_official"]
-    assert len(s["elections"]) == 9 and s["party_lineage"] and s["party_lineage"][0]["sources"]
+    assert len(s["elections"]) == 16 and s["party_lineage"] and s["party_lineage"][0]["sources"]
     e = {x["id"]: x for x in s["elections"]}
     assert e["2011-06-12-mv"]["official_reference"].startswith("YSK Kararı No 1070")
     assert "getSecimSandikSonucList" in e[B]["endpoints_used"] and e[B]["cached_responses"] > 5
     assert e[B]["first_downloaded"] and e[B]["ilce_data"]["ready"] is True
     assert e["2015-06-07-mv"]["ilce_data"]["ready"] is False                # fikstürde ilçe verisi yok
+    assert all(x["official_reference"] for x in s["elections"])             # her seçimin resmî kaynağı yazılı
     assert s["politeness"]["min_interval_seconds"] >= 0.5 and s["politeness"]["timeout_seconds"] == 15
 
 
 async def test_prepare_data_status_and_already_ready(mcp):
     st = await call(mcp, "prepare_data")
     ready = {x["id"] for x in st["status"] if x["ready"]}
-    assert ready == {"2018-06-24-mv", "2018-06-24-cb", "2023-05-14-mv", "2023-05-14-cb"}
+    assert ready == {"2018-06-24-mv", "2018-06-24-cb", "2023-05-14-mv", "2023-05-14-cb", "2010-09-12-hy",
+                     "2017-04-16-hy", "2019-03-31-byk", "2019-03-31-bld", "2019-06-23-byk", "2024-03-31-byk",
+                     "2024-03-31-bld"}
     done = await call(mcp, "prepare_data", election=B)
     assert done["complete"] is True and done["requests_made"] == 0 and "Hazır" in done["message"]

@@ -24,8 +24,13 @@ from turkiye_secim_mcp.catalog import ELECTIONS  # noqa: E402
 from turkiye_secim_mcp.service import SLOT_RE, SUM_FIELDS  # noqa: E402
 
 PROVINCES = (1, 31, 34, 63)
-ILCE_ELECTIONS = ("2018-06-24-mv", "2023-05-14-mv", "2018-06-24-cb", "2023-05-14-cb")
-IDENT = ("il_ID", "il_ADI", "ilce_ID", "ilce_ADI", "secim_CEVRESI_ID")
+# Yerel belediye başkanlığında resmî ilanla farkı açıklayan iptal belediyeleri için ek iller (Adıyaman, Artvin,
+# Denizli, Kırıkkale; Kayseri, Kırklareli, Sivas, Tunceli, Aksaray). Şanlıurfa zaten temel listede.
+EXTRA_PROVINCES = {"2019-03-31-bld": (2, 8, 20, 71), "2024-03-31-bld": (38, 39, 58, 62, 68)}
+ILCE_ELECTIONS = ("2018-06-24-mv", "2023-05-14-mv", "2018-06-24-cb", "2023-05-14-cb",
+                  "2010-09-12-hy", "2017-04-16-hy", "2019-03-31-byk", "2019-03-31-bld", "2019-06-23-byk",
+                  "2024-03-31-byk", "2024-03-31-bld")
+IDENT = ("il_ID", "il_ADI", "ilce_ID", "ilce_ADI", "belde_ID", "secim_CEVRESI_ID")
 
 
 def trim(row: dict, keep_slots: set[str] | None) -> dict:
@@ -42,13 +47,14 @@ def main(cache_dir: str) -> None:
     client = ysk.YskClient(cache_dir=Path(cache_dir))
     entries: dict[str, object] = {}
     for e in ELECTIONS:
+        provs = PROVINCES + EXTRA_PROVINCES.get(e.id, ())
         il_ep = ysk.il_list_ep(e.secim_id, e.secim_turu, 1)
-        il_rows = [r for r in client.get(il_ep) if r["il_ID"] in PROVINCES]
-        entries[il_ep] = [{k: r[k] for k in ("il_ID", "il_ADI", "secim_CEVRESI_ID")} for r in il_rows]
+        il_rows = [r for r in client.get(il_ep) if r["il_ID"] in provs]
+        entries[il_ep] = [{k: r[k] for k in ("il_ID", "il_ADI", "secim_CEVRESI_ID") if k in r} for r in il_rows]
         # başlıklar: seçilen çevrelerin hepsi
         names: set[str] = set()
         for r in il_rows:
-            bep = ysk.baslik_ep(e.secim_id, e.secim_turu, r["il_ID"], r["secim_CEVRESI_ID"])
+            bep = ysk.baslik_ep(e.secim_id, e.secim_turu, r["il_ID"], r.get("secim_CEVRESI_ID", 0))
             rows = [{k: b.get(k) for k in ("column_NAME", "ad", "sira_NO")}
                     for b in client.get(bep) if SLOT_RE.match(b.get("column_NAME", ""))]
             entries[bep] = rows
@@ -57,7 +63,7 @@ def main(cache_dir: str) -> None:
         tr_ep = ysk.sonuc_ep(e.secim_id, e.secim_turu, yurt_ici_disi=3)
         entries[tr_ep] = [dict(trim(r, names), il_ADI=r["il_ADI"]) for r in client.get(tr_ep)]
         il_all_ep = ysk.sonuc_ep(e.secim_id, e.secim_turu, yurt_ici_disi=1)
-        entries[il_all_ep] = [trim(r, names) for r in client.get(il_all_ep) if r.get("il_ID") in PROVINCES]
+        entries[il_all_ep] = [trim(r, names) for r in client.get(il_all_ep) if r.get("il_ID") in provs]
         if e.id in ILCE_ELECTIONS:
             for il in sorted({r["il_ID"] for r in il_rows}):
                 ep = ysk.sonuc_ep(e.secim_id, e.secim_turu, il_id=il)

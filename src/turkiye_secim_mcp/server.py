@@ -29,16 +29,22 @@ from .ysk import YskError
 
 INSTRUCTIONS = (
     "Turkish election results from the YSK Open Data API: parliamentary elections 2011, Jun 2015, Nov 2015, "
-    "2018, 2023 and presidential elections 2014, 2018, 2023 (rounds 1 and 2), at Turkey, province (il) and "
-    "district (ilce) level, plus cross-election comparison and district rankings. All figures are RAW API "
-    "totals, not officially declared results: alliance-marked votes (2018, 2023) are not distributed to "
-    "parties, so party totals can be lower than the YSK-declared ones. Always quote the 'data_label' and "
-    "'sources' fields; call get_sources for provenance and licence notes. The package ships no election data: "
-    "it is downloaded into the user's cache on first use. Province-level questions are fast right away; "
-    "Turkey-wide district questions need a one-time download per election (about 1.5 minutes): if a tool says "
-    "the district data is not ready, tell the user plainly and call prepare_data (repeat until complete=true) "
-    "or ask them to run `turkiye-secim-mcp --hazirla`. Do not infer or comment politically beyond the "
-    "returned numbers."
+    "2018, 2023; presidential elections 2014, 2018, 2023 (rounds 1 and 2); local elections 31 Mar 2019 and "
+    "31 Mar 2024 (metropolitan mayor and mayor races; plus the 23 Jun 2019 Istanbul re-run); constitutional "
+    "referendums 2010 and 2017 (EVET/HAYIR); at Turkey, province (il) and district (ilce) level, plus "
+    "cross-election comparison and district rankings. In LOCAL elections 'ilce' means the municipality: every "
+    "district-centre municipality and every belde municipality is its own row (belde rows are named "
+    "'DISTRICT - BELDE'); in the mayor election (belediye_baskani) 'il' and 'turkiye' are sums of many separate "
+    "races, in the metropolitan one (buyuksehir_belediye_baskani) 'turkiye' is the sum of the 30 metropolitan "
+    "provinces. Always read each election's 'note' (list_elections) before interpreting local results. All figures "
+    "are RAW API totals, not officially declared results: alliance-marked votes (2018, 2023) are not distributed "
+    "to parties, so party totals can be lower than the YSK-declared ones; get_sources lists, per election, the "
+    "official reference and how the API differs from it. Always quote the 'data_label' and 'sources' fields. "
+    "The package ships no election data: it is downloaded into the user's cache on first use. Province-level "
+    "questions are fast right away; Turkey-wide district questions need a one-time download per election (about "
+    "1.5 minutes): if a tool says the district data is not ready, tell the user plainly and call prepare_data "
+    "(repeat until complete=true) or ask them to run `turkiye-secim-mcp --hazirla`. Do not infer or comment "
+    "politically beyond the returned numbers."
 )
 
 
@@ -58,33 +64,45 @@ def create_server(service: SecimService | None = None) -> FastMCP:
             raise ToolError(f"YSK verisi alınamadı: {e}") from e
 
     @mcp.tool
-    def list_elections(kind: Literal["milletvekili", "cumhurbaskani"] | None = None,
+    def list_elections(kind: Literal["milletvekili", "cumhurbaskani", "halkoylamasi",
+                                     "buyuksehir_belediye_baskani", "belediye_baskani"] | None = None,
                        year_from: int | None = None, year_to: int | None = None) -> dict:
-        """List the elections available in this server (parliamentary 2011, 2015 June, 2015 November, 2018,
-        2023; presidential 2014, 2018, 2023 round 1 and 2) with their ids, dates and supported levels
-        (turkiye, il, ilce)."""
+        """List the elections available in this server with ids, dates, kind and supported levels (turkiye,
+        il, ilce): parliamentary 2011, 2015 June, 2015 November, 2018, 2023; presidential 2014, 2018, 2023
+        (rounds 1 and 2); referendums 2010 and 2017 (kind 'halkoylamasi', EVET/HAYIR); local 2019 and 2024:
+        'buyuksehir_belediye_baskani' (metropolitan mayor, 30 provinces; also the 23 June 2019 Istanbul
+        re-run) and 'belediye_baskani' (all other mayor races). Local elections carry a 'note' explaining what
+        'il' and 'ilce' (= municipality) mean for them; read it."""
         return {"elections": svc.list_elections(kind, year_from, year_to),
                 "data_label": "ham",
-                "caveats": ["Kapsam: 2011-2023 milletvekili ve 2014-2023 cumhurbaşkanı seçimleri; yerel seçim ve "
-                            "halkoylaması sonraki sürümlerde."]}
+                "caveats": ["Kapsam: 2011-2023 milletvekili, 2014-2023 cumhurbaşkanı, 2010 ve 2017 halkoylaması, "
+                            "2019 ve 2024 yerel (büyükşehir ve belediye başkanlığı) seçimleri. Belediye meclisi, il "
+                            "genel meclisi, muhtarlık, sandık düzeyi ve 2009/2014 yerel seçimleri bu sürümde yok."]}
 
     @mcp.tool
-    def search_place(query: str, level: Literal["il", "ilce"] | None = None, limit: int = 5) -> dict:
+    def search_place(query: str, level: Literal["il", "ilce"] | None = None, limit: int = 5,
+                     election: str | None = None) -> dict:
         """Find a province (il) or district (ilce) by name. Case, Turkish characters and accents are
         ignored ('hatay', 'ISKENDERUN', 'urfa' all work). Province search always works; district search
-        needs the one-time district download (see prepare_data) and says so if it is missing."""
-        return guarded(svc.search_place, query, level, limit)
+        needs the one-time district download (see prepare_data) and says so if it is missing. Pass 'election'
+        (e.g. a local election id) to search that election's own units: in local elections these are
+        municipalities, including belde municipalities named 'DISTRICT - BELDE'."""
+        return guarded(svc.search_place, query, level, limit, election)
 
     @mcp.tool
     def get_results(election: str, province: str | None = None, district: str | None = None,
-                    office: Literal["milletvekili", "cumhurbaskani"] | None = None,
+                    office: Literal["milletvekili", "cumhurbaskani", "halkoylamasi",
+                                    "buyuksehir_belediye_baskani", "belediye_baskani"] | None = None,
                     vote_basis: Literal["raw", "alliance_distributed"] = "raw") -> dict:
         """Vote totals for an election at Turkey, province or district level (omit province for Turkey;
         pass province, plus district for a district). 'election' is an id from list_elections, e.g.
         '2023-05-14-mv'. Returns RAW YSK API figures (data_label='ham'): registered voters, turnout, valid
-        and invalid votes, and per-party (or per-candidate) votes with percent of valid votes. Alliance
-        votes are listed separately and never distributed; vote_basis='alliance_distributed' is not
-        available."""
+        and invalid votes, and per-party (or per-candidate; referendums: 'choices' EVET/HAYIR) votes with
+        percent of valid votes. Alliance votes are listed separately and never distributed;
+        vote_basis='alliance_distributed' is not available. In local elections 'district' selects a
+        municipality (district-centre or belde, e.g. 'Besni' or 'Besni - Kesmetepe'); a province result is the
+        sum of all mayor races there (belediye_baskani) or the metropolitan mayor race
+        (buyuksehir_belediye_baskani)."""
         return guarded(svc.get_results, election, province, district, office, vote_basis)
 
     @mcp.tool
@@ -165,7 +183,7 @@ def _cli_hazirla(ids: list[str]) -> int:
     else:
         elections = list(ELECTIONS)
     est = int(len(elections) * 95 * SECONDS_PER_REQUEST)
-    print(f"Hazırlık: {len(elections)} seçim, seçim başına ~95 küçük istek (YSK'ya nazik: en çok 2 istek/sn). "
+    print(f"Hazırlık: {len(elections)} seçim, seçim başına en çok ~95 küçük istek (YSK'ya nazik: en çok 2 istek/sn). "
           f"Tahmini toplam ~{max(1, round(est / 60))} dk. Kesilirse yeniden çalıştırın, kalan yerden devam eder. "
           f"Önbellek: {svc.client.cache_dir}", file=sys.stderr)
     t0 = time.monotonic()
