@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.KemalG-u/turkiye-secim-mcp",
+  "title": "Türkiye Seçim (YSK)",
+  "description": "Turkish election results from the YSK Open Data API: comparison and district rankings.",
+  "repository": {
+    "url": "https://github.com/KemalG-u/turkiye-secim-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "turkiye-secim-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TURKIYE_SECIM_CACHE_DIR",
+          "description": "Optional: directory where election data downloaded from YSK is cached (default: the user cache directory).",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
