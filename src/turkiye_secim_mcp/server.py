@@ -24,7 +24,7 @@ from fastmcp.exceptions import ToolError
 from . import __version__
 from .analysis import Analysis
 from .catalog import ELECTIONS, get_election
-from .service import DataNotReadyError, PlaceError, SecimService, UnsupportedError
+from .service import SECONDS_PER_REQUEST, DataNotReadyError, PlaceError, SecimService, UnsupportedError
 from .ysk import YskError
 
 INSTRUCTIONS = (
@@ -164,9 +164,9 @@ def _cli_hazirla(ids: list[str]) -> int:
             return 2
     else:
         elections = list(ELECTIONS)
-    est = len(elections) * 95
+    est = int(len(elections) * 95 * SECONDS_PER_REQUEST)
     print(f"Hazırlık: {len(elections)} seçim, seçim başına ~95 küçük istek (YSK'ya nazik: en çok 2 istek/sn). "
-          f"Tahmini toplam ~{est // 60} dk. Kesilirse yeniden çalıştırın, kalan yerden devam eder. "
+          f"Tahmini toplam ~{max(1, round(est / 60))} dk. Kesilirse yeniden çalıştırın, kalan yerden devam eder. "
           f"Önbellek: {svc.client.cache_dir}", file=sys.stderr)
     t0 = time.monotonic()
     req0 = svc.client.network_requests
@@ -209,6 +209,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--durum", action="store_true", help="hangi seçim verisinin hazır olduğunu göster")
     parser.add_argument("--version", action="version", version=f"turkiye-secim-mcp {__version__}")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # Windows konsolunda Türkçe karakter hatası olmasın
+        if (args.hazirla is not None or args.durum) and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     if args.hazirla is not None:
         raise SystemExit(_cli_hazirla(args.hazirla))
     if args.durum:

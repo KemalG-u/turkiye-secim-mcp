@@ -22,7 +22,7 @@ SUM_FIELDS = ("secmen_SAYISI", "oy_KULLANAN_SECMEN_SAYISI", "gecerli_OY_TOPLAMI"
 # Yer dizini (ilçe adları) için sabit başvuru seçimi: 2023 milletvekili
 PLACE_ELECTION = "2023-05-14-mv"
 # Tahmini istek süresi (0,5 sn zorunlu aralık + ağ gecikmesi); yalnız kullanıcıya süre söylemek için.
-SECONDS_PER_REQUEST = 1.5
+SECONDS_PER_REQUEST = 1.2  # ölçüm: 91 istek / 104,5 sn
 
 DATA_LABEL = "ham"
 DATA_LABEL_TEXT = ("HAM: YSK Açık Veri API'sinin sandık toplamlarından doğrudan okundu; "
