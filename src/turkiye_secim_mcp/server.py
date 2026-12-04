@@ -1,6 +1,6 @@
 """FastMCP sunucusu ve komut satırı: ince katman. Tüm iş mantığı service.py ve analysis.py içindedir.
 
-Araç açıklamaları İngilizce (LLM-dostu), parametre değerleri Türkçe ASCII (karar.md §4).
+Araç açıklamaları İngilizce (LLM-dostu), parametre değerleri Türkçe ASCII.
 Dönen her sözlük ``sources``, ``snapshot_date``, ``caveats`` ve ``data_label`` ("ham") taşır.
 
 Komut satırı::

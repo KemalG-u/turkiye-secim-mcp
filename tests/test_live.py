@@ -26,7 +26,7 @@ def test_live_hatay_golden(tmp_path):
     c = Analysis(svc).compare_elections("2018-06-24-mv", "2023-05-14-mv", province="Hatay", party="chp")
     print(f"canlı YSK istek sayısı (karşılaştırma dahil): {client.network_requests}")
     assert c["unit"]["turnout_b"] == 83.15                       # YSK Hatay PDF
-    assert c["unit"]["parties"][0]["votes_b"] == 244_964         # karar.md §3.5-1: Hatay 2023 CHP ham (canlı doğrulandı)
+    assert c["unit"]["parties"][0]["votes_b"] == 244_964         # Hatay 2023 CHP ham (canlı doğrulandı)
     assert client.network_requests <= 20
 
 

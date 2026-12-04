@@ -4,7 +4,7 @@ Altın sayılar:
 - Hatay 2023 milletvekili: kayıtlı 1.062.886, oy kullanan 883.802, katılım %83,15, geçerli oy 864.726.
   Kaynak: YSK il kesin sonuç PDF'i
   https://www.ysk.gov.tr/doc/dosyalar/docs/14Mayis2023/KesinSecimSonuclari/HATAY.pdf
-  (karar.md §3.2, 2026-12-04'te indirilip okundu). Aynı PDF'te AK Parti 'çevre oyu' 290.055; API ham 286.568.
+  (2026-12-04'te indirilip okundu). Aynı PDF'te AK Parti 'çevre oyu' 290.055; API ham 286.568.
 - Cumhurbaşkanı 1. tur (14 Mayıs 2023), Türkiye: geçerli oy 54.796.049; Erdoğan 27.133.849, Kılıçdaroğlu
   24.595.178, Oğan 2.831.239, İnce 235.783. Kaynak: YSK kesin sonuç, Resmî Gazete mükerrer (18 Mayıs 2023);
   rakamlar basın aktarımlarından teyit edildi (Hürriyet, Cumhuriyet, BirGün; 2026-12-04 taraması).

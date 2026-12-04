@@ -1,7 +1,7 @@
 """İş mantığı: YSK satırlarını araç yanıtlarına çevirir. MCP/FastMCP'den bağımsızdır.
 
 Tüm sayılar YSK Açık Veri API'sinin HAM satırlarıdır. İttifak işaretli oylar partilere
-dağıtılmaz (karar.md §3.5-1); düzeltme uydurulmaz.
+dağıtılmaz; düzeltme uydurulmaz.
 """
 
 from __future__ import annotations

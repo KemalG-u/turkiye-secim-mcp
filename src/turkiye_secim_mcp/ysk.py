@@ -1,6 +1,6 @@
 """YSK Açık Veri Portalı API istemcisi (yalnız standart kütüphane).
 
-Kural seti (karar.md §3.1, §5.3):
+Kural seti:
 - Yalnız ``acikveri.ysk.gov.tr/api/`` uçları; sonuc.ysk.gov.tr (CAPTCHA) kullanılmaz.
 - İstekler arasında en az 0,5 sn, tek bağlantı sırası (kilitli), 15 sn zaman aşımı.
 - Her yanıt kullanıcı önbellek dizinine yazılır; aynı istek ikinci kez YSK'ya gitmez.
@@ -144,7 +144,7 @@ class YskClient:
         raise YskError(f"YSK isteği başarısız ({MAX_ATTEMPTS} deneme): {url}: {last_err!r}")
 
 
-# -- uç nokta kalıpları (karar.md §3.1; kalıplar herkese açık portal arka ucundan) ----
+# -- uç nokta kalıpları (kalıplar herkese açık portal arka ucundan) ----
 
 def il_list_ep(secim_id: int, secim_turu: int, yurt_ici_disi: int = 1) -> str:
     return (f"getIlList?secimId={secim_id}&secimTuru={secim_turu}"

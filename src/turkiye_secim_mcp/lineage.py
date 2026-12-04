@@ -12,7 +12,7 @@ from .textutil import fold
 # Aynı partinin farklı yazımları (kullanıcı girdisi ya da kaynak farkı). Anahtar: fold(yazım) -> kanonik anahtar.
 # Bunlar soy zinciri değil, ad biçimidir.
 NAME_ALIASES: dict[str, str] = {
-    # karar.md §3.5-2 (KANIT): API oy pusulası adı "YEŞİL SOL PARTİ", YSK il PDF'inde "YEŞİLLER VE SOL GELECEK PARTİSİ".
+    # API oy pusulası adı "YEŞİL SOL PARTİ", YSK il PDF'inde "YEŞİLLER VE SOL GELECEK PARTİSİ".
     "yesiller ve sol gelecek partisi": "yesil sol parti",
     "ysp": "yesil sol parti",
     # Yaygın kısaltmalar (yalnız arama kolaylığı).

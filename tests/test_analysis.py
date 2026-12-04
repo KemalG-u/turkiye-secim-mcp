@@ -60,7 +60,7 @@ async def test_compare_turkiye_all_parties_and_lineage(mcp):
 
 async def test_compare_party_alias_for_ysp(mcp):
     c = await call(mcp, "compare_elections", election_a=B, election_b=B, party="yesiller ve sol gelecek partisi")
-    assert c["unit"]["parties"][0]["name"] == "YEŞİL SOL PARTİ"           # kaynaklı ad eşlemesi (karar.md §3.5-2)
+    assert c["unit"]["parties"][0]["name"] == "YEŞİL SOL PARTİ"           # kaynaklı ad eşlemesi
 
 
 async def test_compare_district_iskenderun(mcp):

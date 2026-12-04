@@ -1,6 +1,6 @@
 """Seçimler arası karşılaştırma, ilçe sıralaması ve kaynak bildirimi. MCP/FastMCP'den bağımsızdır.
 
-Tüm sayılar YSK Açık Veri API'sinin HAM satırlarından hesaplanır (karar.md §3.5-1). Yüzde = parti oyu / geçerli oy.
+Tüm sayılar YSK Açık Veri API'sinin HAM satırlarından hesaplanır. Yüzde = parti oyu / geçerli oy.
 Fark "puan" cinsindendir (yüzde puanı); oy farkı mutlak sayıdır. Yorum üretilmez.
 """
 
@@ -441,7 +441,7 @@ class Analysis:
                                 "dağıtımı ve gümrük/yurt dışı kalemleri nedeniyle ikisi arasında fark olabilir. "
                                 "Her seçim için resmî kaynak 'official_reference' alanında."),
             "license_note": LICENSE_NOTE,
-            "license_detail": ("YSK için açık bir kullanım/yeniden dağıtım lisansı metni bulunamadı (karar.md §3.1); "
+            "license_detail": ("YSK için açık bir kullanım/yeniden dağıtım lisansı metni bulunamadı; "
                                "yalnız YSK broşüründe 'veriler herkesin kullanımına uygun' ifadesi var. Bu paket veri "
                                "içermez ve veriyi depoda yayımlamaz; kod MIT lisanslıdır (VERI-LISANSI.md)."),
             "politeness": {"min_interval_seconds": ysk.MIN_INTERVAL, "timeout_seconds": ysk.TIMEOUT,
