@@ -1,0 +1,61 @@
+name: test
+
+# Ağsız test takımı: gerçek YSK API'sine istek atan "live" testler varsayılan olarak kapalıdır
+# (TURKIYE_SECIM_LIVE=1 verilmedikçe atlanır), bu iş akışı YSK'ya hiç istek göndermez.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Test (offline)
+        run: python -m pytest -q
+
+  package:
+    name: build and check package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check dist/*
+      - name: Wheel contains code only, no data
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          print("\n".join(names))
+          bad = [n for n in names if not n.endswith((".py", ".dist-info/METADATA", ".dist-info/WHEEL",
+                 ".dist-info/RECORD", ".dist-info/entry_points.txt", "/LICENSE"))]
+          assert not bad, f"pakette beklenmeyen dosya: {bad}"
+          PY

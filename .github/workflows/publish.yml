@@ -1,0 +1,63 @@
+name: publish
+
+# "v*" etiketi (ör. v0.1.0) itilince PyPI'ye Trusted Publishing ile yayımlar: depoda parola ya da API anahtarı yoktur.
+# Önkoşul (tek seferlik, PyPI'de): "pending publisher" = proje turkiye-secim-mcp, sahip KemalG-u,
+# depo turkiye-secim-mcp, iş akışı publish.yml, ortam pypi. Ayrıntı: YAYIN-ADIMLARI.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build distributions
+    runs-on: ubuntu-latest
+    if: github.repository == 'KemalG-u/turkiye-secim-mcp'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Etiket sürümle aynı mı
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+          version = re.search(r'__version__ = "([^"]+)"',
+                              pathlib.Path("src/turkiye_secim_mcp/__init__.py").read_text()).group(1)
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          assert version == tag, f"etiket {tag} ile paket sürümü {version} aynı değil"
+          PY
+      - name: Test (offline)
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+      - name: Build
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi-publish:
+    name: upload to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/turkiye-secim-mcp
+    permissions:
+      id-token: write  # Trusted Publishing için zorunlu
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
