@@ -10,7 +10,8 @@ import urllib.error
 import pytest
 
 from turkiye_secim_mcp import ysk
-from turkiye_secim_mcp.service import SecimService
+from turkiye_secim_mcp.catalog import get_election
+from turkiye_secim_mcp.service import DataNotReadyError, SecimService
 
 
 class FakeResponse(io.BytesIO):
@@ -67,14 +68,67 @@ def test_cache_dir_override(monkeypatch, tmp_path):
     assert ysk.default_cache_dir() == tmp_path / "x"
 
 
-def test_place_index_is_partial_when_budget_is_spent(offline_client, tmp_path):
+def test_missing_ilce_data_gives_plain_message_and_no_network(offline_client):
+    """Bir ilin ilçe verisi yoksa: ağa çıkılmaz, kullanıcıya ne olduğu ve ne kadar süreceği sade söylenir."""
     svc = SecimService(offline_client)
-    # bir ilçe listesini önbellekten sil: bütçe 0 iken ağa çıkmadan atlanmalı
-    from turkiye_secim_mcp.catalog import get_election
     el = get_election("2023-05-14-mv")
-    prov = svc.provinces(el)[0]
-    ep = ysk.ilce_list_ep(el.secim_id, el.secim_turu, prov["il_id"], prov["cevre_ids"][0])
-    offline_client._path(ep).unlink()
-    entries, complete, done, total = svc.place_index(budget_seconds=-1)
-    assert complete is False and done == total - 1
+    from turkiye_secim_mcp.catalog import ELECTIONS
+    for other in ELECTIONS:                                   # yer dizini başka hazır seçime düşmesin
+        if svc.ilce_ready(other, fetch=False):
+            offline_client._path(svc._ilce_ep(other, svc.provinces(other)[0])).unlink()
+    assert svc.ilce_ready(el) is False
+    assert svc.ilce_progress(el) == (3, 4)                    # 4 il, biri eksik
+    with pytest.raises(DataNotReadyError) as err:
+        svc.search_place("iskenderun", level="ilce")
+    msg = str(err.value)
+    assert "3/4" in msg and "--hazirla" in msg and "prepare_data" in msg and "sn" in msg
     assert offline_client.network_requests == 0
+
+
+def test_prepare_is_resumable_and_budgeted(offline_client):
+    svc = SecimService(offline_client)
+    el = get_election("2023-05-14-mv")
+    for p in svc.provinces(el)[:2]:
+        offline_client._path(svc._ilce_ep(el, p)).unlink()
+    r = svc.prepare(el, max_seconds=-1)                       # bütçe bitmiş: ağa çıkmadan kısmi dönmeli
+    assert r["complete"] is False and r["ilce_done"] == 2 and r["ilce_total"] == 4
+    assert "yeniden çağırın" in r["message"] and offline_client.network_requests == 0
+
+
+class FakeYsk:
+    """YSK yerine fikstürden cevap veren sahte urlopen; kaç istek atıldığını sayar."""
+
+    def __init__(self, entries):
+        self.entries = entries
+        self.urls: list[str] = []
+
+    def __call__(self, req, timeout):
+        self.urls.append(req.full_url)
+        ep = req.full_url[len(ysk.BASE_URL):]
+        return FakeResponse(json.dumps(self.entries[ep], ensure_ascii=False).encode("utf-8"))
+
+
+def test_prepare_downloads_everything_once_then_zero_requests(tmp_path, monkeypatch):
+    """Boş önbellek: hazırlık bir seferde biter, ilerleme bildirir; ikinci hazırlık ve sorgular 0 istek atar."""
+    import pathlib
+    entries = json.loads((pathlib.Path(__file__).parent / "fixtures" / "ysk_fixture.json")
+                         .read_text(encoding="utf-8"))["entries"]
+    fake = FakeYsk(entries)
+    monkeypatch.setattr(ysk.urllib.request, "urlopen", fake)
+    client = ysk.YskClient(cache_dir=tmp_path / "bos", min_interval=0)
+    svc = SecimService(client)
+    el = get_election("2023-05-14-mv")
+    seen = []
+    r = svc.prepare(el, progress=lambda d, t, label: seen.append((d, t)))
+    assert r["complete"] is True and (r["ilce_done"], r["ilce_total"]) == (4, 4)
+    assert seen[0] == (0, 1) and seen[-1] == (4, 4)           # ilerleme mesajı
+    n = client.network_requests
+    assert n == len(fake.urls) == r["requests_made"]
+    assert len(set(fake.urls)) == n                           # aynı uç iki kez istenmedi
+    import re
+    ilce_calls = [u for u in fake.urls if "getSecimSandikSonucList" in u and re.search(r"ilId=\d+&", u)]
+    assert len(ilce_calls) == 4                               # 4 il = 4 ilçe isteği (il başına tek)
+    svc.prepare(el)
+    svc.get_turnout("2023-05-14-mv", level="ilce", top_n=50)  # Türkiye geneli ilçe: ağsız
+    svc.search_place("iskenderun", level="ilce")
+    assert client.network_requests == n                       # hazırlıktan sonra sıfır istek

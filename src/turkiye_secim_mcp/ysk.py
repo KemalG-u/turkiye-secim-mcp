@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -84,6 +85,24 @@ class YskClient:
                                   ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
         return data
+
+    def cache_index(self) -> list[tuple[str, str | None]]:
+        """Önbellekteki her kayıt için (endpoint, retrieved_at); yalnız dosya başı okunur (hızlı)."""
+        out: list[tuple[str, str | None]] = []
+        folder = self.cache_dir / "ysk"
+        if not folder.exists():
+            return out
+        for f in folder.glob("*.json"):
+            try:
+                with f.open("rb") as fh:
+                    head = fh.read(900).decode("utf-8", "ignore")
+            except OSError:
+                continue
+            ep = re.search(r'"endpoint": "([^"]*)"', head)
+            ts = re.search(r'"retrieved_at": "([^"]*)"', head)
+            if ep:
+                out.append((ep.group(1), ts.group(1) if ts else None))
+        return out
 
     def retrieved_at(self, endpoint: str) -> str | None:
         path = self._path(endpoint)

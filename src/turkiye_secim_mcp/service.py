@@ -21,6 +21,8 @@ SUM_FIELDS = ("secmen_SAYISI", "oy_KULLANAN_SECMEN_SAYISI", "gecerli_OY_TOPLAMI"
               "gecersiz_OY_TOPLAMI", "bagimsiz_TOPLAM_OY")
 # Yer dizini (ilçe adları) için sabit başvuru seçimi: 2023 milletvekili
 PLACE_ELECTION = "2023-05-14-mv"
+# Tahmini istek süresi (0,5 sn zorunlu aralık + ağ gecikmesi); yalnız kullanıcıya süre söylemek için.
+SECONDS_PER_REQUEST = 1.5
 
 DATA_LABEL = "ham"
 DATA_LABEL_TEXT = ("HAM: YSK Açık Veri API'sinin sandık toplamlarından doğrudan okundu; "
@@ -35,6 +37,10 @@ class PlaceError(ValueError):
 
 class UnsupportedError(ValueError):
     """İstenen birleşim bu sürümde yok."""
+
+
+class DataNotReadyError(ValueError):
+    """İlçe verisi bu bilgisayara henüz indirilmedi; kullanıcıya ne yapacağı söylenir."""
 
 
 def _num(row: dict, key: str) -> int:
@@ -67,6 +73,8 @@ def _base_il_name(name: str) -> str:
 class SecimService:
     def __init__(self, client: ysk.YskClient | None = None) -> None:
         self.client = client or ysk.YskClient()
+        self._ilce_memo: dict[str, list[dict]] = {}
+        self._names_memo: dict[str, tuple[dict[str, str], list[str]]] = {}
 
     # ------------------------------------------------------------------ katalog
     def list_elections(self, kind: str | None = None, year_from: int | None = None,
@@ -170,48 +178,180 @@ class SecimService:
             raise ysk.YskError("YSK Türkiye toplam satırları beklenen biçimde değil")
         return domestic, abroad, [ep]
 
+    def _turkiye_agg(self, e: Election) -> tuple[dict, dict, list[str]]:
+        """Türkiye toplamı: oylar yurt içi + yurt dışı, kayıtlı seçmen/oy kullanan yalnız yurt içi (API sınırı).
+
+        Dönüş: (agg, extra, endpoints). ``extra`` get_results'a eklenen ayrıntıdır."""
+        dom, abr, eps = self._turkiye_rows(e)
+        agg = sum_rows([dom, abr])
+        agg["secmen_SAYISI"] = _num(dom, "secmen_SAYISI")
+        agg["oy_KULLANAN_SECMEN_SAYISI"] = _num(dom, "oy_KULLANAN_SECMEN_SAYISI")
+        extra = {
+            "voters_who_voted_incl_abroad": _num(dom, "oy_KULLANAN_SECMEN_SAYISI") + _num(abr, "oy_KULLANAN_SECMEN_SAYISI"),
+            "breakdown": {
+                "yurt_ici": {"voters_who_voted": _num(dom, "oy_KULLANAN_SECMEN_SAYISI"),
+                             "valid_votes": _num(dom, "gecerli_OY_TOPLAMI")},
+                "yurt_disi": {"voters_who_voted": _num(abr, "oy_KULLANAN_SECMEN_SAYISI"),
+                              "valid_votes": _num(abr, "gecerli_OY_TOPLAMI")},
+            },
+        }
+        return agg, extra, eps
+
+    def election_names(self, e: Election) -> tuple[dict[str, str], list[str]]:
+        """Seçimin slot (column_NAME) -> parti/aday adı eşlemesi (Türkiye toplamına göre), bellekte tutulur."""
+        if e.id not in self._names_memo:
+            agg, _extra, eps = self._turkiye_agg(e)
+            names, used = self.slot_names(e, agg)
+            self._names_memo[e.id] = (names, eps + used)
+        return self._names_memo[e.id]
+
+    # ------------------------------------------------------------------ birimler (karşılaştırma/sıralama)
+    def turkiye_unit(self, e: Election) -> dict:
+        agg, _extra, eps = self._turkiye_agg(e)
+        return {"key": "turkiye", "name": "Türkiye (yurt içi + yurt dışı)", "province": None,
+                "province_id": None, "district_id": None, "name_raw": "Türkiye", "agg": agg, "endpoints": eps}
+
+    def il_units(self, e: Election) -> list[dict]:
+        rows, eps = self._all_il_rows(e)
+        grouped: dict[int, list[dict]] = {}
+        for r in rows:
+            grouped.setdefault(r["il_ID"], []).append(r)
+        out = []
+        for il, rs in sorted(grouped.items()):
+            nm = _base_il_name(rs[0]["il_ADI"])
+            out.append({"key": il, "name": title_tr(nm), "name_raw": nm, "province": title_tr(nm),
+                        "province_id": il, "district_id": None, "agg": sum_rows(rs), "endpoints": eps})
+        return out
+
+    def ilce_units(self, e: Election, prov: dict | None = None) -> list[dict]:
+        """İlçe birimleri. ``prov`` verilirse yalnız o il (tek istek); yoksa Türkiye geneli (toplu veri şart)."""
+        def build(p: dict, rows: list[dict], eps: list[str]) -> list[dict]:
+            return [{"key": (p["il_id"], fold(r["ilce_ADI"])), "name": title_tr(r["ilce_ADI"]),
+                     "name_raw": r["ilce_ADI"], "province": title_tr(p["name"]), "province_id": p["il_id"],
+                     "district_id": r["ilce_ID"], "agg": r, "endpoints": eps} for r in rows]
+
+        if prov is not None:
+            rows, eps = self._ilce_rows(e, prov)
+            return build(prov, rows, eps)
+        self.ensure_ilce(e)
+        if e.id not in self._ilce_memo:
+            units: list[dict] = []
+            for p in self.provinces(e):
+                rows, eps = self._ilce_rows(e, p)
+                units.extend(build(p, rows, eps))
+            self._ilce_memo[e.id] = units
+        return self._ilce_memo[e.id]
+
     def _all_il_rows(self, e: Election) -> tuple[list[dict], list[str]]:
         """Tek istekle bütün il (çevre) satırları; 'İLLER TOPLAMI' satırı atılır."""
         ep = ysk.sonuc_ep(e.secim_id, e.secim_turu, yurt_ici_disi=1)
         rows = [r for r in self.client.get(ep) if r.get("il_ID")]
         return rows, [ep]
 
+    def _ilce_ep(self, e: Election, prov: dict) -> str:
+        # ilId verilir, secimCevresiId verilmez: çok çevreli ilde (İstanbul, Ankara...) tüm ilçeler tek istekte gelir.
+        return ysk.sonuc_ep(e.secim_id, e.secim_turu, il_id=prov["il_id"])
+
     def _ilce_rows(self, e: Election, prov: dict) -> tuple[list[dict], list[str]]:
-        """Bir ilin ilçe toplam satırları (çevre başına tek istek)."""
-        rows: list[dict] = []
-        eps: list[str] = []
-        for cevre in prov["cevre_ids"]:
-            ep = ysk.sonuc_ep(e.secim_id, e.secim_turu, il_id=prov["il_id"], cevre_id=cevre)
-            eps.append(ep)
-            rows.extend(r for r in self.client.get(ep) if r.get("ilce_ID"))
-        return rows, eps
+        """Bir ilin ilçe toplam satırları (il başına tek istek)."""
+        ep = self._ilce_ep(e, prov)
+        return [r for r in self.client.get(ep) if r.get("ilce_ID")], [ep]
+
+    # ------------------------------------------------------------------ hazırlık (toplu ilçe verisi)
+    def ilce_progress(self, e: Election, fetch: bool = True) -> tuple[int, int]:
+        """(hazır il sayısı, toplam il). ``fetch=False``: il listesi önbellekte yoksa ağa çıkmadan (0, 0)."""
+        if not fetch and not self.client.cached(ysk.il_list_ep(e.secim_id, e.secim_turu, 1)):
+            return 0, 0
+        provs = self.provinces(e)
+        done = sum(1 for p in provs if self.client.cached(self._ilce_ep(e, p)))
+        return done, len(provs)
+
+    def ilce_ready(self, e: Election, fetch: bool = True) -> bool:
+        done, total = self.ilce_progress(e, fetch)
+        return total > 0 and done == total
+
+    def not_ready_message(self, e: Election) -> str:
+        done, total = self.ilce_progress(e)
+        left = total - done
+        secs = int(left * SECONDS_PER_REQUEST)
+        return (f"'{e.id}' için ilçe verisi bu bilgisayara henüz indirilmedi ({done}/{total} il hazır). "
+                f"Tek seferlik indirme: {left} küçük istek, YSK'ya nazik davranıldığı için yaklaşık "
+                f"{secs} sn ({secs // 60 + (1 if secs % 60 else 0)} dk). Şunlardan birini yapın: "
+                f"(1) prepare_data aracını election='{e.id}' ile çağırın (her çağrı en çok 45 sn indirir; "
+                f"'complete' true olana dek yineleyin), ya da (2) terminalde `turkiye-secim-mcp --hazirla {e.id}` "
+                f"çalıştırın. Hazırlıktan sonra bu sorgular birkaç saniyede biter.")
+
+    def ensure_ilce(self, e: Election) -> None:
+        if not self.ilce_ready(e):
+            raise DataNotReadyError(self.not_ready_message(e))
+
+    def prepare(self, e: Election, progress=None, max_seconds: float | None = None) -> dict:
+        """Seçimin temel verisini (Türkiye, il, parti adları) ve 81 ilin ilçe verisini bir kerede indirir.
+
+        ``progress(done, total, label)`` her ilçe isteğinden sonra çağrılır. ``max_seconds`` dolarsa durur; ilerleme
+        önbellekte kalır, yeniden çağırınca kalandan devam edilir."""
+        t0 = time.monotonic()
+        req0 = self.client.network_requests
+        if progress:
+            progress(0, 1, f"{e.id}: temel veriler (Türkiye, il, parti adları)")
+        self.election_names(e)
+        self._all_il_rows(e)
+        provs = self.provinces(e)
+        total = len(provs)
+        done = 0
+        complete = True
+        for p in provs:
+            ep = self._ilce_ep(e, p)
+            if not self.client.cached(ep):
+                if max_seconds is not None and time.monotonic() - t0 > max_seconds:
+                    complete = False
+                    continue
+                self.client.get(ep)
+            done += 1
+            if progress:
+                progress(done, total, f"{e.id}: {title_tr(p['name'])}")
+        self._ilce_memo.pop(e.id, None)
+        left = total - done
+        return {
+            "election": e.public(), "ilce_done": done, "ilce_total": total, "complete": complete,
+            "requests_made": self.client.network_requests - req0,
+            "elapsed_seconds": round(time.monotonic() - t0, 1),
+            "remaining_seconds_estimate": int(left * SECONDS_PER_REQUEST),
+            "message": ("Hazır: bu seçim için il ve ilçe sorguları artık ağsız ve hızlıdır." if complete else
+                        f"{done}/{total} il indirildi; kalan {left} il için prepare_data'yı yeniden çağırın."),
+        }
+
+    def data_status(self) -> list[dict]:
+        out = []
+        for e in ELECTIONS:
+            done, total = self.ilce_progress(e, fetch=False)
+            out.append({"id": e.id, "ilce_done": done, "ilce_total": total,
+                        "ready": total > 0 and done == total})
+        return out
 
     # ------------------------------------------------------------------ yer dizini
-    def place_index(self, budget_seconds: float = 25.0) -> tuple[list[dict], bool, int, int]:
-        """İlçe dizini (MV 2023 ilçe listeleri). Zaman bütçesi dolarsa kısmi döner; ilerleme önbellekte kalır."""
-        e = get_election(PLACE_ELECTION)
-        start = time.monotonic()
-        entries: list[dict] = []
-        provs = self.provinces(e)
-        total = sum(len(p["cevre_ids"]) for p in provs)
-        done = 0
-        for p in provs:
-            for cevre in p["cevre_ids"]:
-                ep = ysk.ilce_list_ep(e.secim_id, e.secim_turu, p["il_id"], cevre)
-                if not self.client.cached(ep) and time.monotonic() - start > budget_seconds:
-                    continue
-                for r in self.client.get(ep):
-                    entries.append({"il_id": p["il_id"], "province": p["name"],
-                                    "ilce_id": r["ilce_ID"], "name": r["ilce_ADI"]})
-                done += 1
-        return entries, done == total, done, total
+    def _place_source(self) -> Election | None:
+        """İlçe adı dizini için hazır bir seçim: önce 2023 MV, sonra yeniden eskiye."""
+        order = [get_election(PLACE_ELECTION)] + [x for x in reversed(ELECTIONS) if x.id != PLACE_ELECTION]
+        for e in order:
+            if self.ilce_ready(e, fetch=False):
+                return e
+        return None
+
+    def place_index(self) -> list[dict]:
+        """Hazır bir seçimin ilçe satırlarından yer dizini (ağ yok); hazır seçim yoksa DataNotReadyError."""
+        e = self._place_source()
+        if e is None:
+            raise DataNotReadyError(self.not_ready_message(get_election(PLACE_ELECTION)))
+        return [{"il_id": u["province_id"], "province": u["province"], "ilce_id": u["district_id"],
+                 "name": u["name_raw"]} for u in self.ilce_units(e)]
 
     def search_place(self, query: str, level: str | None = None, limit: int = 5) -> dict:
         e = get_election(PLACE_ELECTION)
         key = fold(query)
         if not key:
             raise PlaceError("Boş sorgu")
-        scored: list[tuple[int, dict]] = []
+        scored: list[tuple[float, dict]] = []
 
         def score(name: str) -> int | None:
             n = fold(name)
@@ -233,12 +373,18 @@ class SecimService:
                                        "province": title_tr(p["name"]), "level": "il",
                                        "province_id": p["il_id"], "district_id": None}))
         il_hits = [s for s in scored if s[1]["level"] == "il"]
-        index_ready = all(self.client.cached(ysk.ilce_list_ep(e.secim_id, e.secim_turu, p["il_id"], c))
-                          for p in provs for c in p["cevre_ids"])
+        index_ready = self._place_source() is not None
         want_ilce = level == "ilce" or (level is None and (not il_hits or index_ready))
         complete = True
         if want_ilce:
-            entries, complete, done, total = self.place_index()
+            try:
+                entries = self.place_index()
+            except DataNotReadyError:
+                if level == "ilce" or not il_hits:
+                    raise
+                entries, complete = [], False
+                notes.append("İlçe araması için ilçe verisi henüz indirilmedi; yalnız il eşleşmeleri gösterildi. "
+                             + self.not_ready_message(e))
             for r in entries:
                 s = score(r["name"])
                 if s is not None:
@@ -246,9 +392,6 @@ class SecimService:
                         "id": f"ilce:{r['il_id']}:{r['ilce_id']}", "name": title_tr(r["name"]),
                         "province": title_tr(r["province"]), "level": "ilce",
                         "province_id": r["il_id"], "district_id": r["ilce_id"]}))
-            if not complete:
-                notes.append(f"İlçe dizini ilk indirme sırasında ({done}/{total} il çevresi hazır); "
-                             "eksik ilçeler için aynı aramayı birkaç saniye sonra yineleyin.")
         elif level is None and il_hits:
             notes.append("İl eşleşmesi bulundu; ilçe de aramak için level='ilce' verin.")
         scored.sort(key=lambda t: (t[0], t[1]["name"]))
@@ -349,20 +492,7 @@ class SecimService:
         else:
             prov = None
         if prov is None:
-            dom, abr, eps = self._turkiye_rows(e)
-            agg = sum_rows([dom, abr])
-            reg = _num(dom, "secmen_SAYISI")
-            agg["secmen_SAYISI"] = reg
-            agg["oy_KULLANAN_SECMEN_SAYISI"] = _num(dom, "oy_KULLANAN_SECMEN_SAYISI")
-            extra = {
-                "voters_who_voted_incl_abroad": _num(dom, "oy_KULLANAN_SECMEN_SAYISI") + _num(abr, "oy_KULLANAN_SECMEN_SAYISI"),
-                "breakdown": {
-                    "yurt_ici": {"voters_who_voted": _num(dom, "oy_KULLANAN_SECMEN_SAYISI"),
-                                 "valid_votes": _num(dom, "gecerli_OY_TOPLAMI")},
-                    "yurt_disi": {"voters_who_voted": _num(abr, "oy_KULLANAN_SECMEN_SAYISI"),
-                                  "valid_votes": _num(abr, "gecerli_OY_TOPLAMI")},
-                },
-            }
+            agg, extra, eps = self._turkiye_agg(e)
             return self._build_result(e, agg, {"level": "turkiye", "name": "Türkiye (yurt içi + yurt dışı)"},
                                       eps, extra)
         pname = title_tr(prov["name"])
@@ -408,16 +538,20 @@ class SecimService:
                 scope = {"level": "il", "province": title_tr(prov["name"])}
         else:
             if not province:
-                raise UnsupportedError(
-                    "level='ilce' için province gerekli (v0.1: Türkiye geneli ilçe sıralaması toplu "
-                    "indirmeyle v0.2'de gelecek).")
-            prov = self.resolve_province(e, province)
-            rows, eps = self._ilce_rows(e, prov)
-            table = [trow(title_tr(r["ilce_ADI"]), title_tr(prov["name"]), r,
-                          {"province_id": prov["il_id"], "district_id": r["ilce_ID"]}) for r in rows]
-            total = trow(title_tr(prov["name"]) + " (toplam)", title_tr(prov["name"]), sum_rows(rows),
-                         {"province_id": prov["il_id"]})
-            scope = {"level": "ilce", "province": title_tr(prov["name"])}
+                units = self.ilce_units(e)  # toplu ilçe verisi şart; yoksa DataNotReadyError
+                eps = sorted({ep for u in units for ep in u["endpoints"]})
+                table = [trow(u["name"], u["province"], u["agg"],
+                              {"province_id": u["province_id"], "district_id": u["district_id"]}) for u in units]
+                total = trow("Türkiye (yurt içi, ilçe toplamı)", "", sum_rows([u["agg"] for u in units]), {})
+                scope = {"level": "turkiye_ilce_siralamasi"}
+            else:
+                prov = self.resolve_province(e, province)
+                rows, eps = self._ilce_rows(e, prov)
+                table = [trow(title_tr(r["ilce_ADI"]), title_tr(prov["name"]), r,
+                              {"province_id": prov["il_id"], "district_id": r["ilce_ID"]}) for r in rows]
+                total = trow(title_tr(prov["name"]) + " (toplam)", title_tr(prov["name"]), sum_rows(rows),
+                             {"province_id": prov["il_id"]})
+                scope = {"level": "ilce", "province": title_tr(prov["name"])}
         table.sort(key=lambda t: (t["turnout_pct"] is None, -(t["turnout_pct"] or 0) if reverse else (t["turnout_pct"] or 0)))
         shown = table[:max(1, top_n)]
         res = {
@@ -447,14 +581,22 @@ class SecimService:
 
     def _caveats(self, e: Election, scope: dict, turnout: bool = False) -> list[str]:
         c = [DATA_LABEL_TEXT, LICENSE_NOTE]
-        if e.kind == "milletvekili":
+        if e.kind == "milletvekili" and e.date >= "2018":
             c.append("İttifak işaretli oylar (alliance_marked_votes_raw) ham halde ayrı tutulur ve partilere "
                      "dağıtılmaz; YSK'nın ilan ettiği parti toplamları bu oyların dağıtılmış halidir, bu yüzden "
                      "buradaki parti oyları ilan edilenden küçük olabilir (Hatay 2023: AK Parti ham 286.568, "
                      "ilan edilen 290.055).")
             c.append("Bağımsız adaylar tek kalemde (independents_total_votes); parti yüzdeleri geçerli oy "
                      "üzerinden hesaplanır.")
-        if scope.get("level") in ("turkiye", "turkiye_il_siralamasi"):
+        if e.kind == "milletvekili" and e.date < "2018":
+            c.append("Bağımsız adaylar tek kalemde (independents_total_votes); parti yüzdeleri geçerli oy "
+                     "üzerinden hesaplanır. Bu seçimde ittifak oyu yoktur.")
+        if e.date.startswith("2018"):
+            c.append("2018: cumhurbaşkanı seçiminde yurt içi toplamlar YSK'nın Resmî Gazete ilanıyla birebir tutar; "
+                     "Türkiye toplamı ise yurt dışı/gümrük kaleminde ilandan çok az küçüktür (Erdoğan: ilan "
+                     "26.330.823, API 26.330.141). Milletvekili seçiminde geçerli oy API'de 50.136.265, ilanda "
+                     "50.137.175 (910 oy fark). Fark nedeni doğrulanamadı.")
+        if scope.get("level") in ("turkiye", "turkiye_il_siralamasi", "turkiye_ilce_siralamasi"):
             c.append("Türkiye düzeyinde kayıtlı seçmen ve katılım yalnız yurt içi sandıklar içindir "
                      "(API yurt dışı seçmen sayısını bu satırda vermiyor); oylar yurt içi + yurt dışı toplamıdır.")
         if e.kind == "milletvekili" and scope.get("level") in ("il", "ilce") and scope.get("province") in (

@@ -34,15 +34,19 @@ async def call(mcp, name, **args):
 async def test_tools_are_listed(mcp):
     async with Client(mcp) as client:
         names = {t.name for t in await client.list_tools()}
-    assert names == {"list_elections", "search_place", "get_results", "get_turnout"}
+    assert names == {"list_elections", "search_place", "get_results", "get_turnout", "compare_elections",
+                     "rank_districts", "get_sources", "prepare_data"}
 
 
 async def test_list_elections(mcp):
     out = await call(mcp, "list_elections")
     ids = [e["id"] for e in out["elections"]]
-    assert ids == ["2023-05-14-mv", "2023-05-14-cb", "2023-05-28-cb"]
+    assert ids == ["2011-06-12-mv", "2014-08-10-cb", "2015-06-07-mv", "2015-11-01-mv", "2018-06-24-mv",
+                   "2018-06-24-cb", "2023-05-14-mv", "2023-05-14-cb", "2023-05-28-cb"]
     only = await call(mcp, "list_elections", kind="cumhurbaskani")
-    assert [e["round"] for e in only["elections"]] == [1, 2]
+    assert [e["round"] for e in only["elections"]] == [1, 1, 1, 2]
+    since = await call(mcp, "list_elections", year_from=2018, kind="milletvekili")
+    assert [e["id"] for e in since["elections"]] == ["2018-06-24-mv", "2023-05-14-mv"]
     assert out["data_label"] == "ham"
 
 
@@ -155,8 +159,21 @@ async def test_turnout_province_level(mcp):
     ("get_results", {"election": "2023-05-14-mv", "province": "atlantis"}, "bulunamadı"),
     ("get_results", {"election": "2023-05-14-mv", "province": "Hatay", "district": "yokilce"}, "yok"),
     ("get_results", {"election": "2023-05-14-mv", "vote_basis": "alliance_distributed"}, "bu sürümde yok"),
-    ("get_turnout", {"election": "2023-05-14-mv", "level": "ilce"}, "province gerekli"),
+    ("compare_elections", {"election_a": "2018-06-24-mv", "election_b": "2023-05-14-mv", "party": "yokparti"},
+     "bulunamadı"),
+    ("compare_elections", {"election_a": "2018-06-24-mv", "election_b": "2023-05-14-mv", "district": "iskenderun",
+                           "level": "ilce"}, "level verilmez"),
+    ("rank_districts", {"election": "2023-05-14-mv", "party": "chp", "metric": "change_vs"}, "compare_to"),
+    ("rank_districts", {"election": "2023-05-14-mv", "metric": "pct"}, "party gerekli"),
+    ("prepare_data", {"election": "1900-01-01-mv"}, "Bilinmeyen seçim"),
 ])
 async def test_errors_are_tool_errors(mcp, tool, args, needle):
     with pytest.raises(ToolError, match=needle):
         await call(mcp, tool, **args)
+
+
+async def test_turkiye_wide_ilce_turnout_when_data_ready(mcp):
+    t = await call(mcp, "get_turnout", election="2023-05-14-mv", level="ilce", top_n=100)
+    assert t["scope"]["level"] == "turkiye_ilce_siralamasi"
+    assert t["rows_total"] == 15 + 15 + 39 + 13                   # fikstürdeki 4 ilin ilçe sayısı
+    assert sum(r["valid_votes"] for r in t["rows"] if r["province"] == "Hatay") == 864_726
