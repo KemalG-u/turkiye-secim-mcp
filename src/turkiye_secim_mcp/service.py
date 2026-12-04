@@ -170,8 +170,8 @@ class SecimService:
                 names.setdefault(col, ad)
             if e.candidate_style:
                 break  # adaylar/seçenekler her çevrede aynı
-            # yerelde çok küçük slotlar için bütün illeri gezme: geçerli oyun on binde birinin altı beklenmez
-            floor = _num(agg, "gecerli_OY_TOPLAMI") * 0.0001 if e.local else 0
+            # yerelde çok küçük slotlar için bütün illeri gezme: geçerli oyun yüz binde birinin altı beklenmez
+            floor = _num(agg, "gecerli_OY_TOPLAMI") * 0.00001 if e.local else 0
             need = {k for k, v in agg.items() if SLOT_RE.match(k) and not k.startswith("bagimsiz") and v and v > floor}
             if need <= names.keys():
                 break
