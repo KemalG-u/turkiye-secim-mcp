@@ -80,7 +80,7 @@ def create_server(service: SecimService | None = None) -> FastMCP:
 
 
 def main() -> None:
-    create_server().run()  # stdio
+    create_server().run(show_banner=False)  # stdio
 
 
 if __name__ == "__main__":
