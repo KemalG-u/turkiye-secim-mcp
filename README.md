@@ -4,6 +4,7 @@
 [![Test](https://github.com/KemalG-u/turkiye-secim-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/KemalG-u/turkiye-secim-mcp/actions/workflows/test.yml)
 [![Python](https://img.shields.io/pypi/pyversions/turkiye-secim-mcp)](https://pypi.org/project/turkiye-secim-mcp/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/KemalG-u/turkiye-secim-mcp/blob/main/LICENSE)
+[![KemalG-u/turkiye-secim-mcp MCP server](https://glama.ai/mcp/servers/KemalG-u/turkiye-secim-mcp/badges/score.svg)](https://glama.ai/mcp/servers/KemalG-u/turkiye-secim-mcp)
 
 ```bash
 uvx turkiye-secim-mcp
@@ -73,6 +74,10 @@ uv venv .venv
 uv pip install -e ".[dev]"
 .venv/bin/python -m pytest      # ağsız testler (Windows: .venv\Scripts\python.exe)
 ```
+
+### Glama'da dene
+
+Sunucu [Glama](https://glama.ai/mcp/servers/KemalG-u/turkiye-secim-mcp) listesinde yer alır. Orada araçlarına göz atabilir, kalite puanını görebilir ve kurmadan önce [MCP Inspector](https://glama.ai/mcp/inspector) ile çevrimiçi deneyebilirsiniz.
 
 ### İlk kullanım: tek seferlik hazırlık
 
@@ -168,6 +173,10 @@ Claude Desktop (`claude_desktop_config.json`) and most MCP clients: use the JSON
 From source: `git clone https://github.com/KemalG-u/turkiye-secim-mcp`, then `uv venv .venv && uv pip install -e ".[dev]"` and run `pytest` (offline tests).
 
 Province-level questions work immediately. Turkey-wide district questions need a one-time download per election (about 81 small requests, 30 for metropolitan mayor races, roughly 2 minutes, polite to YSK): `uvx turkiye-secim-mcp --hazirla [election-id ...]` (all 16 elections if none given, about 25 minutes; `--durum` shows status). Without it the tools explain what is missing and how long it takes, and the `prepare_data` tool can do the download from inside the assistant.
+
+### Try it on Glama
+
+The server is listed on [Glama](https://glama.ai/mcp/servers/KemalG-u/turkiye-secim-mcp). There you can browse its tools, check its quality score, and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
 
 ### Important: figures are RAW
 
