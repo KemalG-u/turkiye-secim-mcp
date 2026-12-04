@@ -35,7 +35,7 @@ def test_cache_hit_user_agent_and_spacing(tmp_path, monkeypatch):
     assert c.get("getIlList?a=1") == [{"ok": 1}]          # önbellekten, ağa çıkmaz
     c.get("getIlList?a=2")
     assert c.network_requests == 2 and len(calls) == 2
-    assert calls[0][1] == "turkiye-secim-mcp/0.1 (+github)"
+    assert calls[0][1] == "turkiye-secim-mcp/0.1.0 (+https://github.com/KemalG-u/turkiye-secim-mcp)"
     assert calls[0][2] == 15                               # her HTTP isteğine 15 sn zaman aşımı
     assert calls[1][3] - calls[0][3] >= 0.5                # istekler arası >= 0,5 sn
     assert calls[0][0].startswith("https://acikveri.ysk.gov.tr/api/")

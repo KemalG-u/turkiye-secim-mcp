@@ -28,3 +28,18 @@ def test_live_hatay_golden(tmp_path):
     assert c["unit"]["turnout_b"] == 83.15                       # YSK Hatay PDF
     assert c["unit"]["parties"][0]["votes_b"] == 244_964         # karar.md §3.5-1: Hatay 2023 CHP ham (canlı doğrulandı)
     assert client.network_requests <= 20
+
+
+def test_live_referendum_and_local_golden(tmp_path):
+    """Dilim 3: halkoylaması ve yerel seçimin resmî ilanla tutan sayıları, birkaç istekle."""
+    client = YskClient(cache_dir=tmp_path / "live-cache3")
+    svc = SecimService(client)
+    r = svc.get_results("2017-04-16-hy")                       # YSK Kararı 663 (RG 27/04/2017)
+    assert {c["name"]: c["votes"] for c in r["choices"]} == {"EVET": 25_157_463, "HAYIR": 23_779_141}
+    assert r["valid_votes"] == 48_936_604
+    r = svc.get_results("2019-06-23-byk")                      # YSK kesin sonuç eki EK-1
+    assert r["valid_votes"] == 8_746_566 and r["parties"][0]["name"] == "CHP" and r["parties"][0]["votes"] == 4_742_082
+    r = svc.get_results("2024-03-31-byk", province="İstanbul")  # basın aktarımı (YSK kesin)
+    assert {p["name"]: p["votes"] for p in r["parties"]}["CHP"] == 4_438_727
+    print(f"canlı YSK istek sayısı (dilim 3): {client.network_requests}")
+    assert client.network_requests <= 15

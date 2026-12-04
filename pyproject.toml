@@ -1,15 +1,41 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "turkiye-secim-mcp"
-version = "0.1.0"
-description = "MCP server for Turkish election results from the YSK Open Data API (no data bundled)."
+dynamic = ["version"]  # tek kaynak: src/turkiye_secim_mcp/__init__.py (__version__)
+description = "MCP server for Turkish election results from the YSK Open Data API: results, comparison, district rankings. No data bundled."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kemal (KarıncaAI)" }]
+keywords = [
+    "mcp", "model-context-protocol", "mcp-server", "turkey", "turkiye", "election", "elections",
+    "secim", "ysk", "open-data", "claude", "llm",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Natural Language :: Turkish",
+    "Natural Language :: English",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Internet :: WWW/HTTP",
+]
 dependencies = ["fastmcp==4.2.7"]
+
+[project.urls]
+Homepage = "https://github.com/KemalG-u/turkiye-secim-mcp"
+Repository = "https://github.com/KemalG-u/turkiye-secim-mcp"
+Issues = "https://github.com/KemalG-u/turkiye-secim-mcp/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
@@ -17,8 +43,15 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 [project.scripts]
 turkiye-secim-mcp = "turkiye_secim_mcp.server:main"
 
+[tool.hatch.version]
+path = "src/turkiye_secim_mcp/__init__.py"
+
+# Paketlere yalnız kaynak kodu girer: test fikstürleri (YSK yanıt parçaları) ve araştırma notları dağıtılmaz.
 [tool.hatch.build.targets.wheel]
 packages = ["src/turkiye_secim_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/turkiye_secim_mcp", "/README.md", "/LICENSE", "/VERI-LISANSI.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

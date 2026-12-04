@@ -22,8 +22,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import __version__
+
 BASE_URL = "https://acikveri.ysk.gov.tr/api/"
-USER_AGENT = "turkiye-secim-mcp/0.1 (+github)"
+USER_AGENT = f"turkiye-secim-mcp/{__version__} (+https://github.com/KemalG-u/turkiye-secim-mcp)"
 MIN_INTERVAL = 0.5  # sn, YSK'ya nazik ol
 TIMEOUT = 15  # sn, her HTTP isteği
 MAX_ATTEMPTS = 3
